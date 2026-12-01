@@ -157,26 +157,73 @@ class KeywordAndClearance(unittest.TestCase):
             "Amazon Web Services (AWS) Certified Solutions Architect - Associate",
             "Amazon Web Services (AWS) Solutions Architect - Associate",
             "SAA-C03",
+            "SAA-C02",
+            "SAA C03",
+            "AWS SAA",
+            "AWS-SAA",
+            "SAA certification",
+            "exam SAA",
+            "Assoc. AWS Solutions Architect",
+            "Associate AWS Certified Solutions Architect",
+            "AWS Associate Solutions Architect",
+            "Solutions Architect - Associate (AWS)",
+            "AWS Solutions Architect",
+            "AWS Certified Solutions Architect",
+            "AWS Solutions Architects",
+            "AWS Certified Solutions Architect – Associate or Professional",
         ]
         pattern = keyword_pattern("AWS Solutions Architect - Associate")
         cert = dict(CERTIFICATIONS)["AWS Solutions Architect"]
         for text in spellings:
             self.assertTrue(pattern.search(text), text)
-            self.assertTrue(cert.search(text), text)
-        self.assertFalse(pattern.search("AWS Solutions Architect"))
+        for text in spellings:
+            if text in {
+                "AWS Solutions Architect",
+                "AWS Solutions Architects",
+            }:
+                self.assertFalse(cert.search(text), text)
+            else:
+                self.assertTrue(cert.search(text), text)
         self.assertFalse(pattern.search("AWS Solutions Architect Professional"))
+        self.assertFalse(pattern.search("AWS Solutions Architect - Professional"))
+        self.assertFalse(pattern.search("AWS Certified Solutions Architect – Professional"))
+        self.assertFalse(pattern.search("SAP-C02"))
         self.assertFalse(pattern.search("Senior Solutions Architect"))
         self.assertFalse(pattern.search("AWS Solutions Architect associated with the account"))
+        self.assertFalse(pattern.search("AWS solutions architectural review"))
+        self.assertFalse(pattern.search("the SAA meeting is downstairs"))
         long_name = keyword_pattern(
             "Amazon Web Services (AWS) Certified Solutions Architect - Associate"
         )
         self.assertTrue(long_name.search("AWS Solutions Architect (Associate)"))
+        self.assertTrue(long_name.search("SAA-C03"))
         queries = [
-            "AWS Solutions Architect Associate",
-            "Amazon Web Services Solutions Architect Associate",
+            '"AWS Certified Solutions Architect"',
+            '"AWS Solutions Architect"',
+            '"Amazon Web Services Certified Solutions Architect"',
+            '"Amazon Web Services Solutions Architect"',
+            '"AWS SAA"',
+            '"SAA-C01"',
+            '"SAA-C02"',
+            '"SAA-C03"',
+            '"SAA-C04"',
         ]
         self.assertEqual(indeed_search_terms("AWS Solutions Architect - Associate"), queries)
         self.assertEqual(indeed_search_terms("AWS Solutions Architect \u2013 Associate Level"), queries)
+        self.assertEqual(
+            indeed_search_terms("AWS Solutions Architect - Professional"),
+            [
+                '"AWS Certified Solutions Architect Professional"',
+                '"AWS Solutions Architect Professional"',
+                '"Amazon Web Services Certified Solutions Architect Professional"',
+                '"Amazon Web Services Solutions Architect Professional"',
+                '"SAP-C01"',
+                '"SAP-C02"',
+                '"SAP-C03"',
+            ],
+        )
+        self.assertTrue(keyword_pattern("AWS Solutions Architect - Professional").search("SAP-C02"))
+        self.assertFalse(keyword_pattern("AWS Solutions Architect - Professional").search("SAA-C03"))
         self.assertEqual(indeed_search_terms("AWS"), ["AWS"])
 
     def test_network_plus_stance(self):

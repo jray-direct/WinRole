@@ -117,6 +117,15 @@ def _flex_phrase(keyword: str) -> str | None:
     return body
 
 
+# "Associate", "Associates", "Assoc", and "Assoc." The boundary stops "associated".
+_ASSOC_LEVEL = r"assoc(?:iate|\.?)s?(?![A-Za-z])(?:\s+level\b)?"
+_PRO_LEVEL = r"professionals?(?![A-Za-z])(?:\s+level\b)?"
+_AWS_PREFIX = r"(?:amazon\s+web\s+services(?:\s*\(\s*aws\s*\))?|aws)"
+_ARCH_ROLE = r"solutions?\s+architects?"
+_SAA_EXAMS = ("SAA-C01", "SAA-C02", "SAA-C03", "SAA-C04")
+_SAP_EXAMS = ("SAP-C01", "SAP-C02", "SAP-C03")
+
+
 def _aws_architect_level(keyword: str) -> str | None:
     """associate, professional, or '' when the keyword is that AWS cert. None otherwise."""
     words = [word.lower() for word in _PHRASE_WORDS.findall(keyword)]
@@ -132,28 +141,85 @@ def _aws_architect_level(keyword: str) -> str | None:
     return ""
 
 
+def _aws_named_role() -> str:
+    """'AWS Certified Solutions Architect' or the same name without Certified."""
+    return _AWS_PREFIX + r"(?:\s+certified)?" + r"\s+" + _ARCH_ROLE
+
+
+def _aws_saa_short() -> str:
+    """Exam codes and the 'AWS SAA' / 'SAA certification' spellings."""
+    return (
+        r"\baws[\s-]*saa\b"
+        r"|\bsaa[\s-]*c\d\d\b"
+        r"|\bsaa\b(?=[^.\n]{0,40}\b(?:cert(?:ification|ified)?|exam)\b)"
+        r"|\b(?:cert(?:ification|ified)?|exam)\b[^.\n]{0,40}\bsaa\b"
+    )
+
+
+def _aws_unleveled_architect() -> str:
+    """The cert or the job title with no level written down.
+
+    'AWS Solutions Architect Professional' stays on the Professional search.
+    'associated' is the ordinary verb, not the Associate exam.
+    """
+    return (
+        _aws_named_role()
+        + r"(?!" + _PHRASE_SEP + _PRO_LEVEL + r")"
+        + r"(?!" + _PHRASE_SEP + r"associated\b)"
+        + r"(?![A-Za-z])"
+    )
+
+
 def _aws_architect_body(level: str) -> str:
     """Every spelling of the AWS Solutions Architect cert, including the long Amazon name."""
-    prefix = r"(?:amazon\s+web\s+services(?:\s*\(\s*aws\s*\))?|aws)"
-    role = r"(?:\s+certified)?\s+solutions?\s+architect"
-    named = prefix + role
+    named = _aws_named_role()
     if level == "associate":
-        named += _PHRASE_SEP + r"associate(?:\s+level)?(?![A-Za-z])"
-        exam = r"|\bsaa-c\d\d\b"
-    elif level == "professional":
-        named += _PHRASE_SEP + r"professional(?:\s+level)?(?![A-Za-z])"
-        exam = r"|\bsap-c\d\d\b"
-    else:
-        named += r"(?:" + _PHRASE_SEP + r"(?:associate|professional)(?:\s+level)?(?![A-Za-z]))?"
-        exam = r"|\bsaa-c\d\d\b|\bsap-c\d\d\b"
-    return rf"(?:{named}{exam})"
+        explicit = named + _PHRASE_SEP + _ASSOC_LEVEL
+        # "Associate AWS Certified Solutions Architect"
+        leading = r"assoc(?:iate|\.?)s?(?![A-Za-z])(?:\s+level\b)?" + r"[\s\u2010\u2011\u2013\u2014-]+" + named + r"(?![A-Za-z])"
+        # "AWS Associate Solutions Architect"
+        middle = (
+            _AWS_PREFIX
+            + r"(?:\s+certified)?"
+            + r"\s+"
+            + _ASSOC_LEVEL
+            + r"[\s\u2010\u2011\u2013\u2014-]+"
+            + _ARCH_ROLE
+            + r"(?![A-Za-z])"
+        )
+        # "Solutions Architect - Associate (AWS)"
+        trailing = (
+            _ARCH_ROLE
+            + _PHRASE_SEP
+            + _ASSOC_LEVEL
+            + _PHRASE_SEP
+            + _AWS_PREFIX
+            + r"(?![A-Za-z])"
+        )
+        return rf"(?:{explicit}|{leading}|{middle}|{trailing}|{_aws_saa_short()})"
+    if level == "professional":
+        explicit = named + _PHRASE_SEP + _PRO_LEVEL
+        return rf"(?:{explicit}|\bsap[\s-]*c\d\d\b)"
+    # Either level, or the name with the level left off. Still rejects "associated".
+    either = (
+        named
+        + r"(?:" + _PHRASE_SEP + r"(?:" + _ASSOC_LEVEL + r"|" + _PRO_LEVEL + r"))?"
+        + r"(?!" + _PHRASE_SEP + r"associated\b)"
+        + r"(?![A-Za-z])"
+    )
+    return rf"(?:{either}|{_aws_saa_short()}|\bsap[\s-]*c\d\d\b)"
 
 
 def _cert_alias_body(keyword: str) -> str | None:
     level = _aws_architect_level(keyword)
     if level is None:
         return None
-    return _aws_architect_body(level)
+    body = _aws_architect_body(level)
+    # An Associate scan also keeps postings that name the cert and leave the
+    # level off. That is how a lot of listings write it. Professional stays out.
+    if level == "associate":
+        body = rf"(?:{body}|{_aws_unleveled_architect()})"
+    return body
 
 
 def aws_solutions_architect_cert_body() -> str:
@@ -167,21 +233,40 @@ def aws_solutions_architect_cert_body() -> str:
     return "(?:" + _aws_architect_body("associate") + "|" + _aws_architect_body("professional") + "|" + certified_only + "|" + nearby + ")"
 
 
-def scan_search_terms(keyword: str) -> list[str] | None:
-    """Extra board queries for a cert whose name is written more than one way.
+def _quoted_exam_codes(codes: tuple[str, ...]) -> list[str]:
+    return [f'"{code}"' for code in codes]
 
-    None means the caller keeps its own single query. Indeed ignores punctuation,
-    so one 'AWS Solutions Architect Associate' query covers the dash and comma
-    forms. The Amazon Web Services form does not say AWS, so it is its own query.
+
+def scan_search_terms(keyword: str) -> list[str] | None:
+    """Indeed queries that actually return this cert.
+
+    None means the caller keeps its own single query. Quotes keep Indeed on the
+    phrase. An unquoted 'AWS Solutions Architect Associate' search is a bag of
+    ordinary words ('associate', 'architect') and the real postings never rise
+    to the top. 'Certified' sits in the middle of one common spelling, and the
+    long Amazon name never says AWS, so those are their own queries. Exam codes
+    and 'AWS SAA' are how the other postings write it.
     """
     level = _aws_architect_level(keyword)
     if level is None:
         return None
+    either_name = [
+        '"AWS Certified Solutions Architect"',
+        '"AWS Solutions Architect"',
+        '"Amazon Web Services Certified Solutions Architect"',
+        '"Amazon Web Services Solutions Architect"',
+    ]
     if level == "associate":
-        return ["AWS Solutions Architect Associate", "Amazon Web Services Solutions Architect Associate"]
+        return either_name + ['"AWS SAA"'] + _quoted_exam_codes(_SAA_EXAMS)
     if level == "professional":
-        return ["AWS Solutions Architect Professional", "Amazon Web Services Solutions Architect Professional"]
-    return ["AWS Solutions Architect", "Amazon Web Services Solutions Architect"]
+        return [
+            '"AWS Certified Solutions Architect Professional"',
+            '"AWS Solutions Architect Professional"',
+            '"Amazon Web Services Certified Solutions Architect Professional"',
+            '"Amazon Web Services Solutions Architect Professional"',
+            *_quoted_exam_codes(_SAP_EXAMS),
+        ]
+    return either_name + ['"AWS SAA"'] + _quoted_exam_codes(_SAA_EXAMS) + _quoted_exam_codes(_SAP_EXAMS)
 
 
 def _sentence_at(text: str, start: int, end: int) -> str:
