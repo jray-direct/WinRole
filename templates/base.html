@@ -4,12 +4,23 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
+  <script>
+    (function () {
+      try {
+        if (localStorage.getItem("winrole-theme") === "dark") {
+          document.documentElement.setAttribute("data-bs-theme", "dark");
+          var meta = document.querySelector('meta[name="color-scheme"]');
+          if (meta) meta.setAttribute("content", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
   <title>{% block title %}Win Role{% endblock %}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="{{ url_for('static', filename='bootstrap.min.css') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=40">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=41">
   <script>
     (function () {
       try {
@@ -38,6 +49,12 @@
       <a href="{{ url_for('logout') }}">Sign out</a>
     </div>
     {% endif %}
+    <div class="side-theme">
+      <button type="button" class="theme-toggle" id="theme-toggle" aria-pressed="false">
+        <span class="theme-switch" aria-hidden="true"></span>
+        <span class="theme-toggle-label">Dark mode</span>
+      </button>
+    </div>
   </aside>
   <main class="{% block main_class %}container{% endblock %}">
     {% with messages = get_flashed_messages(with_categories=true) %}
@@ -53,6 +70,7 @@
   </main>
   <script src="{{ url_for('static', filename='bootstrap.bundle.min.js') }}"></script>
   <script src="{{ url_for('static', filename='nav.js') }}?v=1"></script>
+  <script src="{{ url_for('static', filename='theme.js') }}?v=1"></script>
   <script src="{{ url_for('static', filename='pane.js') }}?v=2"></script>
 </body>
 </html>

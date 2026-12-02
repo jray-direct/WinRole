@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -87,9 +88,56 @@ def _tag_indeed_pay() -> bool:
 
 PAY_TAGGING = _tag_indeed_pay()
 
+
+def _install_indeed_date_end() -> None:
+    """Teach JobSpy a date-range end, so a capped search can be split by age.
+
+    The start bound is JobSpy's hours_old ("posted within N hours"). The end
+    bound lives in _INDEED_END_HOURS for the duration of one scrape_jobs call.
+    """
+    import importlib
+
+    try:
+        indeed = importlib.import_module("jobspy.indeed")
+    except ImportError:
+        return
+    original = indeed.Indeed._build_filters
+    if getattr(original, "_honors_end_hours", False):
+        return
+
+    def _build_filters(self):  # noqa: ANN001
+        text = original(self)
+        end = _INDEED_END_HOURS
+        start = getattr(self.scraper_input, "hours_old", None)
+        if not end or not start:
+            return text
+        needle = f'start: "{start}h"'
+        if needle not in text:
+            return text
+        return text.replace(needle, f'{needle}, end: "{int(end)}h"', 1)
+
+    _build_filters._honors_end_hours = True  # type: ignore[attr-defined]
+    indeed.Indeed._build_filters = _build_filters
+
+
+_install_indeed_date_end()
+
 SITES = ["indeed"]
+# Indeed stops paging a search at 1,000 jobs. A bigger results_wanted does not
+# return the rest, so a search that lists more has to be split into date ranges.
 RESULTS_WANTED = 1000
+# A search Indeed claims is larger than this comes back short: the cursor stops
+# before the jobs run out, and the published total counts postings that search
+# never returns. Slices under this size are what one search actually finishes.
+INDEED_SPLIT_AT = 900
+# A posting older than this is outside the window Indeed still counts.
+MAX_INDEED_AGE_HOURS = 24 * 365 * 2
 REQUEST_DELAY = 0.8
+
+# Set only while a scrape_jobs call should exclude postings newer than this
+# many hours. JobSpy can ask for "newer than N hours" but not "older than M".
+_INDEED_END_HOURS: int | None = None
+_INDEED_FETCH_LOCK = threading.Lock()
 
 ProgressFn = Callable[[str], None]
 
@@ -373,6 +421,321 @@ def indeed_search_terms(keyword: str) -> list[str]:
     return [text]
 
 
+def indeed_title_query(term: str) -> str:
+    """Indeed search that only looks at the job title.
+
+    A title scan used to search the whole posting and then throw away the ones
+    whose title missed. Indeed only returns the first thousand of that search,
+    so most title matches never arrived. `title:` asks Indeed for the title
+    field itself. A phrase stays quoted. Several words, or a plus, go in
+    parentheses so Indeed still applies every word to the title.
+    """
+    text = term.strip()
+    if not text or text.lower().startswith("title:"):
+        return text
+    if len(text) >= 2 and text[0] == text[-1] == '"':
+        return f"title:{text}"
+    if any(ch.isspace() for ch in text) or "+" in text:
+        return f"title:({text})"
+    return f"title:{text}"
+
+
+def indeed_queries(keyword: str, kw_match: str) -> list[str]:
+    """The Indeed searches for this scan. Title match is asked for as a title."""
+    terms = indeed_search_terms(keyword) if keyword.strip() else [""]
+    if (kw_match or "any").strip().lower() != "title":
+        return terms
+    return [indeed_title_query(term) for term in terms]
+
+
+def indeed_date_windows(
+    count_between: Callable[[int | None, int], int | None],
+    *,
+    cap: int,
+    within_hours: int | None,
+) -> list[tuple[int | None, int]] | None:
+    """Age slices that cover one Indeed search and each stay under the page cap.
+
+    A slice is (older_hours, newer_hours). newer_hours of 0 runs through now.
+    older_hours of None has no far bound. None for the whole list means the
+    total could not be read, and the caller does a single search.
+    """
+
+    def split(older: int, newer: int, n: int, depth: int = 0) -> list[tuple[int | None, int]] | None:
+        if n <= 0:
+            return []
+        span = older - newer
+        if n <= cap or span <= 1 or depth > 24:
+            return [(older, newer)]
+        mid = newer + span // 2
+        if mid <= newer or mid >= older:
+            return [(older, newer)]
+        left_n = count_between(older, mid)
+        right_n = count_between(mid, newer)
+        if left_n is None or right_n is None:
+            return None
+        # The two halves did not shrink. Another cut would not either.
+        if left_n >= n and right_n >= n:
+            return [(older, newer)]
+        left = split(older, mid, left_n, depth + 1)
+        right = split(mid, newer, right_n, depth + 1)
+        if left is None or right is None:
+            return None
+        return left + right
+
+    if within_hours:
+        total = count_between(within_hours, 0)
+        if total is None:
+            return None
+        return split(within_hours, 0, total)
+
+    total = count_between(None, 0)
+    if total is None:
+        return None
+    if total <= cap:
+        return [] if total == 0 else [(None, 0)]
+
+    outer = 24 * 30
+    covered = count_between(outer, 0)
+    if covered is None:
+        return None
+    while covered < total and total - covered > cap and outer < MAX_INDEED_AGE_HOURS:
+        outer *= 2
+        covered = count_between(outer, 0)
+        if covered is None:
+            return None
+    windows: list[tuple[int | None, int]] = []
+    # The recent window is only the last `outer` hours. Anything older still
+    # has to be fetched, even when the two estimates do not add up cleanly.
+    if outer < MAX_INDEED_AGE_HOURS:
+        tail_n = count_between(MAX_INDEED_AGE_HOURS, outer)
+        if tail_n is None:
+            return None
+        if tail_n:
+            tail = split(MAX_INDEED_AGE_HOURS, outer, tail_n)
+            if tail is None:
+                return None
+            windows.extend(tail)
+    recent = split(outer, 0, covered)
+    if recent is None:
+        return None
+    windows.extend(recent)
+    return windows
+
+
+def _indeed_listed(term: str, location: str, radius: int, filters: SearchFilters, older: int | None, newer: int) -> int | None:
+    """How many jobs Indeed says this search has, or None if it will not say."""
+    global _INDEED_END_HOURS
+    import requests
+    from jobspy.indeed import Indeed
+    from jobspy.indeed.constant import headers, job_search_query
+    from jobspy.model import ScraperInput
+
+    raw: dict[str, Any] = {
+        "site_name": ["indeed"],
+        "location": location,
+        "distance": radius,
+        "country_indeed": "USA",
+        "results_wanted": 1,
+    }
+    if term:
+        raw["search_term"] = term
+    if filters.remote_only:
+        raw["is_remote"] = True
+    if filters.job_type:
+        raw["job_type"] = filters.job_type
+    if older:
+        raw["hours_old"] = int(older)
+    try:
+        scraper_input = ScraperInput.model_validate(raw)
+    except Exception:  # noqa: BLE001
+        return None
+    _INDEED_END_HOURS = int(newer) if newer else None
+    try:
+        scraper = Indeed()
+        scraper.scraper_input = scraper_input
+        built = scraper._build_filters()
+        distance = scraper_input.distance if scraper_input.distance is not None else 50
+        query = job_search_query.format(
+            what=(
+                f"what: {json.dumps(scraper_input.search_term, ensure_ascii=False)}"
+                if scraper_input.search_term
+                else ""
+            ),
+            location=(
+                f"location: {{where: {json.dumps(location, ensure_ascii=False)}, radius: {distance}, radiusUnit: MILES}}"
+                if location
+                else ""
+            ),
+            limit=1,
+            cursor="",
+            filters=built,
+        )
+        query = query.replace(
+            "pageInfo {",
+            "estimatedTotalResultsCount\n            pageInfo {",
+            1,
+        )
+        response = requests.post(
+            "https://apis.indeed.com/graphql",
+            headers=headers | {"indeed-co": "US", "indeed-locale": "en-US"},
+            json={"query": query},
+            timeout=30,
+        )
+        payload = response.json()
+    except Exception:  # noqa: BLE001
+        return None
+    finally:
+        _INDEED_END_HOURS = None
+    if not isinstance(payload, dict) or payload.get("errors"):
+        return None
+    search = (payload.get("data") or {}).get("jobSearch") or {}
+    count = search.get("estimatedTotalResultsCount")
+    return int(count) if isinstance(count, int) else None
+
+
+def _age_label(hours: int | None) -> str:
+    if not hours:
+        return "now"
+    if hours % 24 == 0:
+        days = hours // 24
+        return f"{days} day" if days == 1 else f"{days} days"
+    return f"{hours} hours"
+
+
+def _scrape_indeed_once(
+    term: str,
+    location: str,
+    radius: int,
+    filters: SearchFilters,
+    older: int | None,
+    newer: int,
+) -> pd.DataFrame:
+    global _INDEED_END_HOURS
+    extra: dict[str, Any] = {}
+    if filters.remote_only:
+        extra["is_remote"] = True
+    if filters.job_type:
+        extra["job_type"] = filters.job_type
+    if older:
+        extra["hours_old"] = int(older)
+    _INDEED_END_HOURS = int(newer) if newer else None
+    try:
+        return scrape_jobs(
+            site_name=SITES,
+            search_term=term,
+            location=location,
+            results_wanted=RESULTS_WANTED,
+            offset=0,
+            country_indeed="USA",
+            description_format="markdown",
+            fetch_description=bool(filters.fetch_description),
+            distance=radius,
+            verbose=0,
+            **extra,
+        )
+    finally:
+        _INDEED_END_HOURS = None
+
+
+def _pull_indeed_window(
+    term: str,
+    location: str,
+    radius: int,
+    filters: SearchFilters,
+    older: int | None,
+    newer: int,
+    log: ProgressFn,
+    depth: int = 0,
+) -> tuple[list[pd.DataFrame], list[str]]:
+    """One date slice. If Indeed still stops at the page cap, cut the slice in half."""
+    df = _scrape_indeed_once(term, location, radius, filters, older, newer)
+    errors: list[str] = []
+    board_errors = getattr(df, "attrs", {}).get("errors") or {}
+    if board_errors:
+        errors.append(str(board_errors))
+    span = (older if older is not None else MAX_INDEED_AGE_HOURS) - (newer or 0)
+    if df is not None and len(df) >= RESULTS_WANTED and span > 1 and depth < 24:
+        mid = (newer or 0) + span // 2
+        far = older if older is not None else MAX_INDEED_AGE_HOURS
+        log(
+            f"  {_age_label(far)}–{_age_label(newer)} still hit the {RESULTS_WANTED}-job cap; "
+            "splitting that range"
+        )
+        left_frames, left_errors = _pull_indeed_window(
+            term, location, radius, filters, far, mid, log, depth + 1
+        )
+        time.sleep(REQUEST_DELAY)
+        right_frames, right_errors = _pull_indeed_window(
+            term, location, radius, filters, mid, newer, log, depth + 1
+        )
+        return left_frames + right_frames, errors + left_errors + right_errors
+    if df is not None and len(df) >= RESULTS_WANTED:
+        errors.append(
+            f"Indeed still returned only {RESULTS_WANTED} jobs for {term!r} in {location!r} "
+            f"({_age_label(older)} to {_age_label(newer)})"
+        )
+        log(f"  ! {errors[-1]}")
+    return [df], errors
+
+
+def fetch_indeed_jobs(
+    term: str,
+    location: str,
+    radius: int,
+    filters: SearchFilters,
+    progress: ProgressFn | None = None,
+) -> tuple[pd.DataFrame, list[str]]:
+    """Every Indeed row for one term and place, past the 1,000-job page cap."""
+    log = progress or (lambda _msg: None)
+    within = filters.posted_within_days * 24 if filters.posted_within_days else None
+    counts: dict[tuple[int | None, int], int | None] = {}
+
+    def count_between(older: int | None, newer: int) -> int | None:
+        key = (older, newer)
+        if key not in counts:
+            counts[key] = _indeed_listed(term, location, radius, filters, older, newer)
+        return counts[key]
+
+    with _INDEED_FETCH_LOCK:
+        windows = indeed_date_windows(count_between, cap=INDEED_SPLIT_AT, within_hours=within)
+        if windows is None:
+            windows = [(within, 0)]
+        listed = count_between(within, 0) if within else count_between(None, 0)
+        if listed is not None and listed > INDEED_SPLIT_AT and len(windows) > 1:
+            log(
+                f"  {location} is too big for one Indeed search "
+                f"({listed:,} counted), so it is {len(windows)} date ranges."
+            )
+        frames: list[pd.DataFrame] = []
+        errors: list[str] = []
+        for index, (older, newer) in enumerate(windows):
+            if index:
+                time.sleep(REQUEST_DELAY)
+            if len(windows) > 1:
+                if newer:
+                    log(f"  posted {_age_label(older)} to {_age_label(newer)} ago")
+                elif older:
+                    log(f"  posted in the last {_age_label(older)}")
+            try:
+                pulled, pull_errors = _pull_indeed_window(
+                    term, location, radius, filters, older, newer, log
+                )
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f"scrape error at {location!r} for {term!r}: {exc}")
+                log(f"  ! {errors[-1]}")
+                continue
+            frames.extend(pulled)
+            errors.extend(pull_errors)
+    usable = [frame for frame in frames if frame is not None and not frame.empty]
+    if not usable:
+        empty = next((frame for frame in frames if frame is not None), None)
+        if empty is None:
+            empty = pd.DataFrame()
+        return empty, errors
+    return pd.concat(usable, ignore_index=True), errors
+
+
 def scrape_spacex_careers(
     filters: SearchFilters,
     progress: ProgressFn | None = None,
@@ -601,10 +964,11 @@ def scrape_all_for_keyword(
     errors: list[str] = []
     filters = filters or SearchFilters(keyword=keyword)
 
-    terms = indeed_search_terms(keyword)
+    terms = indeed_queries(keyword, filters.kw_match)
+    where = "in the title" if (filters.kw_match or "").strip().lower() == "title" else "in the title or description"
     log(
         f"Searching Indeed × {len(locations)} locations "
-        f"for {keyword!r} in title/description ..."
+        f"for {keyword!r} {where} ..."
     )
     if terms != [keyword.strip()]:
         log(f"Indeed queries: {', '.join(terms)}")
@@ -630,30 +994,13 @@ def scrape_all_for_keyword(
         )
 
     for loc_i, location in enumerate(locations, start=1):
-        extra: dict[str, Any] = {}
-        if filters.remote_only:
-            extra["is_remote"] = True
-        if filters.job_type:
-            extra["job_type"] = filters.job_type
-        if filters.posted_within_days:
-            extra["hours_old"] = filters.posted_within_days * 24
         radius = 3000 if location.lower() in {"united states", "remote"} else 100
         for term in terms:
             shown = f"{term!r} @ {location!r}" if len(terms) > 1 else f"{location!r}"
             log(f"[{loc_i}/{len(locations)}] {shown}  kept={len(collected)}")
             try:
-                df = scrape_jobs(
-                    site_name=SITES,
-                    search_term=term,
-                    location=location,
-                    results_wanted=RESULTS_WANTED,
-                    offset=0,
-                    country_indeed="USA",
-                    description_format="markdown",
-                    fetch_description=bool(filters.fetch_description),
-                    distance=radius,
-                    verbose=0,
-                    **extra,
+                df, fetch_errors = fetch_indeed_jobs(
+                    term, location, radius, filters, progress=log
                 )
             except Exception as exc:  # noqa: BLE001
                 msg = f"scrape error at {location!r} for {term!r}: {exc}"
@@ -661,22 +1008,18 @@ def scrape_all_for_keyword(
                 log(f"  ! {msg}")
                 continue
 
+            for msg in fetch_errors:
+                if msg not in errors:
+                    errors.append(msg)
+                    if not msg.startswith("Indeed still returned"):
+                        log(f"  board errors: {msg}")
+
             if df is None or df.empty:
                 log("  (no more results)")
                 time.sleep(REQUEST_DELAY)
                 continue
 
-            board_errors = getattr(df, "attrs", {}).get("errors") or {}
-            if board_errors:
-                errors.append(str(board_errors))
-                log(f"  board errors: {board_errors}")
-
             raw_fetched += len(df)
-            if len(df) >= RESULTS_WANTED:
-                log(
-                    f"  hit the {RESULTS_WANTED}-job cap for {term!r} in this city; "
-                    "Indeed may have had more"
-                )
             before = len(collected)
             for _, row in df.iterrows():
                 rec = row.to_dict()

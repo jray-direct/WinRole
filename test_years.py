@@ -6,6 +6,15 @@ from textutil import clean_description
 from years import parse_years, years_chips, years_qualify
 
 
+def _in_window(age: int, older: int | None, newer: int) -> bool:
+    """Same edges Indeed uses: newer < age <= older, through now when newer is 0."""
+    if older is not None and age > older:
+        return False
+    if newer and age <= newer:
+        return False
+    return True
+
+
 def parse(text: str):
     info = parse_years(text)
     return info.years_min, info.years_max, info.years_pref
@@ -370,6 +379,61 @@ class KeywordAndClearance(unittest.TestCase):
         self.assertEqual(indeed_search_terms("AWS"), ["AWS"])
         self.assertEqual(indeed_search_terms("Foo+"), ['"Foo Plus"'])
         self.assertNotIn('"Security+"', indeed_search_terms("Security+"))
+
+    def test_title_scan_asks_indeed_for_the_title(self):
+        from scrape import indeed_queries, indeed_title_query
+
+        self.assertEqual(indeed_title_query("Cloud"), "title:Cloud")
+        self.assertEqual(indeed_title_query("cloud engineer"), "title:(cloud engineer)")
+        self.assertEqual(indeed_title_query('"Security Plus"'), 'title:"Security Plus"')
+        self.assertEqual(indeed_title_query("CompTIA Security+"), "title:(CompTIA Security+)")
+        self.assertEqual(indeed_queries("Cloud", "title"), ["title:Cloud"])
+        self.assertEqual(indeed_queries("Cloud", "any"), ["Cloud"])
+        self.assertEqual(
+            indeed_queries("Security+", "title"),
+            ["title:(CompTIA Security+)", 'title:"Security Plus"'],
+        )
+
+    def test_date_windows_cover_every_posting_under_the_cap(self):
+        from scrape import MAX_INDEED_AGE_HOURS, indeed_date_windows
+
+        ages = [1, 5, 10, 50, 100, 200, 400, 800, 24 * 40, 24 * 400]
+
+        def count(older, newer):
+            return sum(1 for age in ages if _in_window(age, older, newer))
+
+        windows = indeed_date_windows(count, cap=3, within_hours=None)
+        self.assertIsNotNone(windows)
+        seen = []
+        for older, newer in windows:
+            group = [age for age in ages if _in_window(age, older, newer)]
+            self.assertLessEqual(len(group), 3, (older, newer, group))
+            seen.extend(group)
+        self.assertCountEqual(seen, ages)
+        self.assertLessEqual(max(older or 0 for older, _newer in windows), MAX_INDEED_AGE_HOURS)
+
+        recent = indeed_date_windows(count, cap=3, within_hours=48)
+        self.assertEqual(recent, [(48, 0)])
+
+    def test_indeed_date_filter_keeps_an_end_bound(self):
+        import jobspy.indeed as indeed
+        from jobspy.model import ScraperInput
+
+        import scrape
+
+        scraper = indeed.Indeed()
+        scraper.scraper_input = ScraperInput(
+            site_name=["indeed"], search_term="Cloud", hours_old=336
+        )
+        plain = scraper._build_filters()
+        self.assertIn('start: "336h"', plain)
+        self.assertNotIn("end:", plain)
+        scrape._INDEED_END_HOURS = 168
+        try:
+            bounded = scraper._build_filters()
+        finally:
+            scrape._INDEED_END_HOURS = None
+        self.assertIn('start: "336h", end: "168h"', bounded)
 
     def test_clearance_codes(self):
         from textutil import classify_clearance
