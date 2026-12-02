@@ -33,7 +33,7 @@ _WORDS = {
     "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17,
     "eighteen": 18, "nineteen": 19, "twenty": 20, "thirty": 30,
 }
-_NUM = r"(?:\d{1,2}(?:\.5)?|" + "|".join(_WORDS) + r")"
+_NUM = r"(?:\d{1,2}(?:\.\d{1,2})?|" + "|".join(_WORDS) + r")"
 _PAREN = r"(?:\s*\(\s*\d{1,2}\s*\))?"
 _YEARS = r"(?:years?|yrs?\b\.?|yoe\b)(?![A-Za-z])"
 _START = r"(?<![\w.,$/#%-])"
@@ -47,9 +47,15 @@ _SINGLE = re.compile(
     rf"{_START}(?P<n>{_NUM}){_PAREN}\s*(?P<plus>\+|plus\b|or\s+(?:more|greater|higher)\b)?\s*[- ]?\s*{_YEARS}",
     re.I,
 )
-# "Experience: 5+" / "Years: 5+" / "YOE: 5" states a number and never repeats "years".
+# "YOE: 2-4" / "years of experience: 3-5" states the range and never repeats "years".
+_BARE_LABEL = r"(?:experience|exp|years?\s+of\s+experience|years?|yrs?|yoe)"
+_BARE_RANGE = re.compile(
+    rf"\b{_BARE_LABEL}\b\s*[:\-]\s*(?P<lo>{_NUM})\s*(?:-|to)\s*(?P<hi>{_NUM})\s*(?P<plus>\+)?(?!\s*{_YEARS})",
+    re.I,
+)
+# "Experience: 5+" / "Years: 5" / "YOE: 5" states a number and never repeats "years".
 _BARE_EXP = re.compile(
-    rf"\b(?:experience|exp|years?|yrs?|yoe)\b\s*[:\-]\s*(?P<n>{_NUM})\s*(?P<plus>\+)?(?!\s*{_YEARS})",
+    rf"\b{_BARE_LABEL}\b\s*[:\-]\s*(?P<n>{_NUM})\s*(?P<plus>\+)?(?!\s*{_YEARS})",
     re.I,
 )
 _MONTH_NUM = r"(?:\d{1,3}|" + "|".join(_WORDS) + r")"
@@ -89,10 +95,12 @@ _QUAL_WORDS = re.compile(
     re.I,
 )
 _NOT_EXPERIENCE_AFTER = re.compile(
-    r"^\W*(?:old\b|period\b|of age|ago\b|from now|"
+    # "&" is not skipped: "12 years & a Bachelor's" is a requirement plus a degree,
+    # not a 12-year degree.
+    r"^[\s,;:.\-–—/]*(?:old\b|period\b|of age|ago\b|from now|"
     r"(?:degree|diploma|college\b|university\b|bachelor|associate'?s?\s+degree|accredited|institution)|"
     r"of service(?=\s*(?:[.,;)!]|$|award|anniversary|bonus|and\b|for\b|with\b|at\b))|"
-    r"of (?:age|history|operation|u\.?s\.?\s+resid|residen|tenure|vesting|membership|existence)|"
+    r"of (?:age|history|operation|college|university|school|u\.?s\.?\s+resid|residen|tenure|vesting|membership|existence)|"
     r"in business|in operation|warrant|guarantee|lease|term\b|contract\b|"
     r"retention|maturity|apart|later\b|after\b|since\b)",
     re.I,
@@ -119,8 +127,20 @@ _COMPANY_VOICE = re.compile(r"\b(?:we|our)\b|\bbrings?\b|\bcelebrat\w*", re.I)
 _HISTORY_LEAD = re.compile(
     r"(?:\bover|\bmore than|\bnearly|\balmost|\bspanning|\bboasting|\bhaving|^with|^for)\s*$", re.I
 )
-# "Required 6 Years", "minimum 3 years": a marker straight before the number.
-_MARKER_BEFORE = re.compile(r"\b(?:required?|minimum|min\.?|at least|must have)\s*[:(]?\s*$", re.I)
+# "Required 6 Years", "minimum of 3 years": a marker straight before the number.
+_MARKER_BEFORE = re.compile(
+    r"\b(?:required?|minimum|min\.?|at least|must have)(?:\s+of)?\s*[:(]?\s*$",
+    re.I,
+)
+# "2 years required" / "5 years preferred" with no other experience word in the sentence.
+_TOUCH_BEFORE = re.compile(
+    r"\b(?:required?|preferred|minimum|min\.?|at\s+least|must\s+have)(?:\s+of)?\W{0,8}$",
+    re.I,
+)
+_TOUCH_AFTER = re.compile(
+    r"^\W{0,8}\b(?:required?|preferred|minimum|min\.?)\b",
+    re.I,
+)
 
 _PREF_WORDS = re.compile(
     r"\b(?:preferred|prefer(?:red)?|a plus|nice[- ]to[- ]have|desired|desirable|"
@@ -135,7 +155,7 @@ _REQ_WORDS = re.compile(
 )
 _MAX_BEFORE = re.compile(
     r"(?:up to|no more than|not more than|at most|maximum(?: of)?|max\.?(?: of)?|"
-    r"less than|fewer than|under|not exceed(?:ing)?|capped at)\s*$",
+    r"less than|fewer than|under|not exceed(?:ing)?|capped at|<=|≤|<)\s*$",
     re.I,
 )
 # "no less than 3" contains "less than", but it is a floor, not a ceiling.
@@ -165,12 +185,6 @@ _DEGREE = re.compile(
     r"high school|ged)\b",
     re.I,
 )
-_SUBSTITUTE = re.compile(
-    r"\bor\s+(?:an?\s+)?equivalent\b|\bequivalent\s+(?:work\s+|related\s+)?experience\b|"
-    r"\bin\s+lieu\s+of\b|\bwithout\s+(?:an?\s+)?(?:bachelor|degree|college)|\bno\s+degree\b|"
-    r"\bif\s+(?:you\s+)?(?:have|hold|possess)?\s*(?:an?\s+)?(?:associate|high school|ged|no\s+degree)",
-    re.I,
-)
 # "An additional four (4) years of experience may be considered in place of the degree"
 _CONSIDERED_AFTER = re.compile(
     r"^[^.;]{0,60}\bmay\s+(?:be\s+)?(?:considered|substituted|accepted)\b|"
@@ -193,6 +207,14 @@ _NOT_REQUIRED = re.compile(
     r"\bnot\s+required\b|\bnot\s+a\s+requirement\b|"
     r"\b(?:does|do)\s+not\s+require\b|\b(?:doesn't|don't|isn’t|isn't)\s+require\b|"
     r"\bis\s+not\s+required\b",
+    re.I,
+)
+# The posting states a floor of zero. A numbered requirement elsewhere still wins.
+_NONE_NEEDED = re.compile(
+    r"\bno\s+(?:prior\s+|previous\s+)?experience\s+(?:is\s+)?(?:required|necessary|needed)\b"
+    r"|\bexperience\s+(?:is\s+)?not\s+(?:required|necessary|needed)\b"
+    r"|\bno\s+(?:prior\s+)?years?\s+of\s+experience\b"
+    r"|\bzero\s+years?\s+of\s+experience\b",
     re.I,
 )
 # A title parenthetical that is only the years: "Software Engineer (3-5 years)".
@@ -257,6 +279,7 @@ def _normalise(text: str) -> str:
     )
     # An en dash that lost its encoding ("3\ufffd5 years") is still a range.
     text = re.sub(r"(?<=\d)\s*\ufffd\s*(?=\d)", "-", text)
+    text = text.replace("≤", "<=").replace("≥", ">=")
     text = re.sub(r"\\([+\-.()&!#*_])", r"\1", text)
     text = re.sub(r"[*_`]+", "", text)
     text = re.sub(r"[ \t]+", " ", text)
@@ -265,7 +288,12 @@ def _normalise(text: str) -> str:
     # "y.o.e." / "Y.O.E" and "10-plus years" / "five-plus years".
     text = re.sub(r"\by\s*\.\s*o\s*\.\s*e\s*\.?(?!\w)", "YOE", text, flags=re.I)
     text = re.sub(rf"\b({_NUM})\s*-\s*plus\b", r"\1+", text, flags=re.I)
+    text = re.sub(r"\bhalf\s+a\s+years?\b", "0.5 years", text, flags=re.I)
+    text = re.sub(r"\b1\s*/\s*2\s+years?\b", "0.5 years", text, flags=re.I)
     text = re.sub(r"\bhalf\s+a\s+decade\b", "5 years", text, flags=re.I)
+    text = re.sub(r"\ba\s+couple\s+(?:of\s+)?(?=years?\b)", "2 ", text, flags=re.I)
+    text = re.sub(r"\ba\s+few\s+(?:of\s+)?(?=years?\b)", "3 ", text, flags=re.I)
+    text = re.sub(r"\bseveral\s+(?=years?\b)", "3 ", text, flags=re.I)
     text = re.sub(
         r"\b((?:over|more than|nearly|almost)\s+)(?:a|one)\s+decade\b",
         r"\1 10 years",
@@ -289,6 +317,52 @@ def _normalise(text: str) -> str:
     )
     text = re.sub(r"(?<=\d)\s*[~～]\s*(?=\d)", "-", text)
     text = re.sub(r"(?<=\d)\s*-\s*to\s*-\s*(?=\d)", "-", text, flags=re.I)
+    text = re.sub(r"(?<=\d)\s*to\s*-\s*(?=\d)", "-", text, flags=re.I)
+    text = re.sub(r"(?<=\d)\s*-\s*to\s*(?=\d)", "-", text, flags=re.I)
+    # "2 (two) years" echoes the digit in words. "two (2)" is already a number plus a paren digit.
+    text = re.sub(
+        r"(\d(?:\.\d{1,2})?)\s*\(\s*(?:" + "|".join(_WORDS) + r")\s*\)",
+        r"\1",
+        text,
+        flags=re.I,
+    )
+    # "four or more (4+) years", "4 or more years", and "12, or more, years" are a floor.
+    text = re.sub(
+        rf"\b({_NUM})\s*,?\s*or\s+more\b\s*,?(?:\s*\(\s*\d+\s*\+\s*\))?",
+        r"\1+",
+        text,
+        flags=re.I,
+    )
+    # "6-10; years" and "(8) years": the punctuation sits between the number and the word.
+    text = re.sub(r"(?<=\d)\s*;\s*(?=(?:years?|yrs?|yoe)\b)", " ", text, flags=re.I)
+
+    def _unwrap_lone_number(match: re.Match[str]) -> str:
+        # "five (5) years" keeps the parenthesis. "(8) years" does not.
+        prev = text[max(0, match.start() - 16) : match.start()]
+        if re.search(rf"(?:{'|'.join(_WORDS)})\s*$", prev, re.I):
+            return match.group(0)
+        return match.group(1)
+
+    text = re.sub(
+        r"\(\s*(\d{1,2}(?:\.\d{1,2})?)\s*\)(?=\s*(?:\+|plus\b)?\s*(?:years?|yrs?|yoe)\b)",
+        _unwrap_lone_number,
+        text,
+        flags=re.I,
+    )
+    # "(+10) years", "[3-5] years": the brackets sit between the number and the word.
+    text = re.sub(
+        r"\(\s*\+\s*(\d{1,2})\s*\)(?=\s*(?:years?|yrs?|yoe)\b)",
+        r"\1+",
+        text,
+        flags=re.I,
+    )
+    text = re.sub(
+        r"[\[\(]\s*(\d{1,2}(?:\.\d{1,2})?\s*(?:-|to)\s*\d{1,2}(?:\.\d{1,2})?)\s*[\]\)]"
+        r"(?=\s*(?:years?|yrs?|yoe)\b)",
+        r"\1",
+        text,
+        flags=re.I,
+    )
     return text
 
 
@@ -321,7 +395,7 @@ def _units(text: str) -> list[tuple[str, str | None]]:
         if (
             len(words) <= 8
             and not line.endswith((".", ",", ";"))
-            and not re.search(r"\d|\b(?:years?|yrs?)\b", line, re.I)
+            and not re.search(r"\d|\b(?:years?|yrs?|months?|weeks?|yoe)\b", line, re.I)
         ):
             mode = _heading_mode(line)
             if mode != "?":
@@ -408,6 +482,33 @@ def _classify(
     return "required"
 
 
+def _years_stand_in_for_degree(unit: str, start: int, end: int, before: str, after: str) -> bool:
+    """True when these years replace a degree, rather than add to one.
+
+    "Bachelor's degree, or 4 years" and "equivalent (12 years)" are substitutes.
+    "Bachelor's (or equivalent) with 5 years, or a Master's and 3 years" is not:
+    both numbers are real requirements, and the lower one is the floor.
+    """
+    if _SUBSTITUTE_BEFORE.search(before) or _CONSIDER_BEFORE.search(before) or _CONSIDERED_AFTER.search(after):
+        return True
+    if re.search(r"\bequivalent\s*\(\s*(?:minimum\s+(?:of\s+)?)?$", before, re.I):
+        return True
+    # "five (5) years of equivalent experience" stands in for the degree.
+    if re.search(
+        r"^\W*of\s+equivalent\s+(?:work\s+|practical\s+|related\s+)?experience\b",
+        after,
+        re.I,
+    ):
+        return True
+    degree_near = _DEGREE.search(unit[max(0, start - 120) : start])
+    if degree_near and re.search(r"^\W*(?:of\s+)?equivalent\b", after, re.I):
+        return True
+    around = unit[max(0, start - 70) : end + 50]
+    if re.search(r"\bin\s+lieu\s+of\b|\bin\s+place\s+of\b", around, re.I) and _DEGREE.search(around):
+        return True
+    return False
+
+
 def _find_mentions(unit: str, unit_index: int, section: str | None) -> list[Mention]:
     found: list[Mention] = []
     taken: list[tuple[int, int]] = []
@@ -425,17 +526,38 @@ def _find_mentions(unit: str, unit_index: int, section: str | None) -> list[Ment
             continue
         candidates.append((m.start(), m.end(), _num(m.group("n")), None, bool(m.group("plus"))))
         taken.append((m.start(), m.end()))
+    for m in _BARE_RANGE.finditer(unit):
+        if any(s <= m.start() < e for s, e in taken):
+            continue
+        lo, hi = _num(m.group("lo")), _num(m.group("hi"))
+        if hi < lo:
+            continue
+        candidates.append((m.start("lo"), m.end(), lo, hi, bool(m.group("plus"))))
+        taken.append((m.start(), m.end()))
     for m in _BARE_EXP.finditer(unit):
         if any(s <= m.start() < e for s, e in taken):
             continue
         candidates.append((m.start("n"), m.end(), _num(m.group("n")), None, bool(m.group("plus"))))
-    # "Experience: 5+" is split into a heading and a line that is only the number.
+        taken.append((m.start(), m.end()))
+    # "Experience: 5" is split into a heading and a line that is only the number.
+    # "Experience: 2-4" is the same with a range. The plus sign is optional.
     if section in ("required", "preferred"):
-        bare = re.fullmatch(rf"\s*(?P<n>{_NUM})\s*(?P<plus>\+)\s*", unit)
-        if bare and not any(s <= bare.start("n") < e for s, e in taken):
-            candidates.append(
-                (bare.start("n"), bare.end(), _num(bare.group("n")), None, bool(bare.group("plus")))
-            )
+        ranged = re.fullmatch(
+            rf"\s*(?P<lo>{_NUM})\s*(?:-|to)\s*(?P<hi>{_NUM})\s*(?P<plus>\+)?\s*",
+            unit,
+        )
+        if ranged and not any(s <= ranged.start("lo") < e for s, e in taken):
+            lo, hi = _num(ranged.group("lo")), _num(ranged.group("hi"))
+            if hi >= lo:
+                candidates.append(
+                    (ranged.start("lo"), ranged.end(), lo, hi, bool(ranged.group("plus")))
+                )
+        else:
+            bare = re.fullmatch(rf"\s*(?P<n>{_NUM})\s*(?P<plus>\+)?\s*", unit)
+            if bare and not any(s <= bare.start("n") < e for s, e in taken):
+                candidates.append(
+                    (bare.start("n"), bare.end(), _num(bare.group("n")), None, bool(bare.group("plus")))
+                )
 
     def _taken(start: int) -> bool:
         return any(s <= start < e for s, e in taken)
@@ -490,6 +612,9 @@ def _find_mentions(unit: str, unit_index: int, section: str | None) -> list[Ment
             or in_requirement_block
             # a bullet that opens with the number, "N+ years", or "Required N years"
             or (small and (start <= 3 or plus or _MARKER_BEFORE.search(before)))
+            # "2 years required. 5 years preferred." The second number has no other cue.
+            or _TOUCH_BEFORE.search(before)
+            or _TOUCH_AFTER.search(after)
             # "Software Engineer (3-5 years)" — the parenthetical is the requirement.
             or wrapped
         ):
@@ -514,13 +639,7 @@ def _find_mentions(unit: str, unit_index: int, section: str | None) -> list[Ment
         kind = _classify(unit, start, end, section, prev_end, next_start)
         if kind is None:
             continue
-        window = unit[max(0, start - 130) : end + 60]
-        substitute = bool(
-            (_SUBSTITUTE.search(window) and _DEGREE.search(window))
-            or _SUBSTITUTE_BEFORE.search(before)
-            or _CONSIDER_BEFORE.search(before)
-            or _CONSIDERED_AFTER.search(after)
-        )
+        substitute = _years_stand_in_for_degree(unit, start, end, before, after)
         found.append(Mention(kind, lo, hi, unit_index, text, start, substitute))
     return found
 
@@ -581,9 +700,44 @@ def parse_years(text: str | None, *, evidence: bool = False) -> YearsInfo:
         info.years_pref = max(m.lo or 0 for m in preferred)
     if info.years_max is not None and info.years_min is not None and info.years_max <= info.years_min:
         info.years_max = None
+    if info.years_min is None and isinstance(text, str) and _states_zero(text):
+        info.years_min = 0
     if evidence:
         info.mentions = mentions
     return info
+
+
+def _states_zero(text: str) -> bool:
+    """'No experience required' is a floor of zero. '5 years is not required' is not."""
+    if not _NONE_NEEDED.search(text):
+        return False
+    if re.search(r"\byears?\b[^.]{0,40}\bnot\s+required\b", text, re.I):
+        return False
+    if re.search(r"\b(?:does|do)\s+not\s+require\b[^.]{0,60}\byears?\b", text, re.I):
+        return False
+    return True
+
+
+def years_qualify(
+    have: float | None,
+    years_min: float | None,
+    years_max: float | None = None,
+) -> bool:
+    """True when someone with `have` years meets this posting.
+
+    The floor is inclusive: 2 years qualifies for a job that requires 0, 1, or 2.
+    "3+ years" does not. A preferred number is not a floor. "1-2 years" uses 1 as
+    the floor, and more experience still qualifies. "Up to 2 years" has no floor
+    and a ceiling, so 2 qualifies and 3 does not. No stated number qualifies everyone.
+    """
+    if have is None:
+        return True
+    have_n = float(have)
+    if years_min is not None and have_n < float(years_min):
+        return False
+    if years_min is None and years_max is not None and have_n > float(years_max):
+        return False
+    return True
 
 
 def _fmt(value: float | None) -> str:

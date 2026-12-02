@@ -3,7 +3,7 @@
 import unittest
 
 from textutil import clean_description
-from years import parse_years, years_chips
+from years import parse_years, years_chips, years_qualify
 
 
 def parse(text: str):
@@ -100,9 +100,125 @@ class ParseYears(unittest.TestCase):
         self.assertEqual(data["years_max"], 6)
 
     def test_no_numbers(self):
-        self.assertEqual(parse("Entry level role, no prior experience needed."), (None, None, None))
+        self.assertEqual(parse("Entry level role, no prior experience needed."), (0, None, None))
         self.assertEqual(parse(""), (None, None, None))
         self.assertEqual(parse(None), (None, None, None))
+
+    def test_every_way_a_posting_writes_a_number(self):
+        cases = {
+            "2 years": (2, None, None),
+            "two years": (2, None, None),
+            "2 years of experience": (2, None, None),
+            "two years of experience": (2, None, None),
+            "1-2 years of experience": (1, 2, None),
+            "1 to 2 years of experience": (1, 2, None),
+            "between 1 and 2 years of experience": (1, 2, None),
+            "one to two years of experience": (1, 2, None),
+            "one (1) to three (3) years of experience": (1, 3, None),
+            "3+ years": (3, None, None),
+            "3 + years of experience": (3, None, None),
+            "3 years+": (3, None, None),
+            "3 years or more of experience": (3, None, None),
+            "3 or more years of experience": (3, None, None),
+            "3yrs of experience": (3, None, None),
+            "3 yr experience": (3, None, None),
+            "minimum of 2 years": (2, None, None),
+            "minimum of 2 years of experience": (2, None, None),
+            "at least two years of experience": (2, None, None),
+            "no less than 2 years of experience": (2, None, None),
+            "a minimum of two (2) years of experience": (2, None, None),
+            "2 (two) years of experience": (2, None, None),
+            "2 years' experience": (2, None, None),
+            "2.0 years of experience": (2, None, None),
+            "2.5 years of experience": (2.5, None, None),
+            "two and a half years of experience": (2.5, None, None),
+            "half a year of experience": (0.5, None, None),
+            "six months of experience": (0.5, None, None),
+            "a couple of years of experience": (2, None, None),
+            "a couple years of experience": (2, None, None),
+            "a few years of experience": (3, None, None),
+            "several years of experience": (3, None, None),
+            "[3-5] years of experience": (3, 5, None),
+            "Four or more (4+) years of experience": (4, None, None),
+            "(+10) years of relevant experience": (10, None, None),
+            "AD (+10) years of relevant experience": (10, None, None),
+            "YoE: 2-4": (2, 4, None),
+            "years of experience: 2": (2, None, None),
+            "experience: 2": (2, None, None),
+            "2 to- 4 years of experience": (2, 4, None),
+            "< 2 years of experience": (None, 2, None),
+            "<= 2 years of experience": (None, 2, None),
+            "≤2 years of experience": (None, 2, None),
+            "up to 2 years of experience": (None, 2, None),
+            "less than 2 years of experience": (None, 2, None),
+            "0-2 years of experience": (0, 2, None),
+            "zero to two years of experience": (0, 2, None),
+            "0 years of experience required": (0, None, None),
+            "no experience required": (0, None, None),
+            "no prior experience required": (0, None, None),
+            "experience not required": (0, None, None),
+            "2 years required. 5 years preferred.": (2, None, 5),
+            "2+ years preferred": (None, None, 2),
+            "Bachelor's (or equivalent) with 5 - 7 years of experience, or a Master's and 3 to 5 years of experience": (3, 5, None),
+            "degree or equivalent experience and a minimum of 5 years of prior relevant experience": (5, None, None),
+            "6-10; years of experience in a SOC": (6, 10, None),
+            "Must have 12, or more, years of general work experience": (12, None, None),
+            "(8) years of experience": (8, None, None),
+            "Professional/Education experience: 12 years & Bachelors of Science Degree": (12, None, None),
+            "2 years of college": (None, None, None),
+            "4 year degree": (None, None, None),
+            "Must be at least 18 years of age.": (None, None, None),
+            "valid for 3 years": (None, None, None),
+            "5+ years of experience is not required": (None, None, None),
+            "does not require 5 years of experience": (None, None, None),
+        }
+        for text, expected in cases.items():
+            self.assertEqual(parse(text), expected, text)
+
+    def test_two_years_qualifies_for_zero_one_and_two(self):
+        # Inclusive floor. Preferred years do not raise it. A range uses its low end.
+        postings = [
+            "0 years of experience required",
+            "1 year of experience",
+            "2 years of experience",
+            "two years of experience",
+            "2+ years of experience",
+            "2 years or more",
+            "1-2 years of experience",
+            "0-2 years of experience",
+            "up to 2 years of experience",
+            "<= 2 years of experience",
+            "no experience required",
+            "5+ years preferred",
+            "Entry level role. We will train you.",
+        ]
+        for text in postings:
+            info = parse_years(text)
+            self.assertTrue(
+                years_qualify(2, info.years_min, info.years_max),
+                f"{text} -> {(info.years_min, info.years_max, info.years_pref)}",
+            )
+        blocked = [
+            "3+ years of experience",
+            "3 years of experience",
+            "three years",
+            "at least 3 years of experience",
+            "2.5 years of experience",
+        ]
+        for text in blocked:
+            info = parse_years(text)
+            self.assertFalse(
+                years_qualify(2, info.years_min, info.years_max),
+                f"{text} -> {(info.years_min, info.years_max)}",
+            )
+        # A ceiling with no floor. 2 meets "up to 2". 3 does not. A 1-2 range does not
+        # block someone with more experience than the high end.
+        self.assertTrue(years_qualify(2, None, 2))
+        self.assertFalse(years_qualify(3, None, 2))
+        self.assertTrue(years_qualify(10, 1, 2))
+        self.assertTrue(years_qualify(0, 0, None))
+        self.assertFalse(years_qualify(0, 1, None))
+        self.assertTrue(years_qualify(2, None, None))
 
 
 class Chips(unittest.TestCase):

@@ -41,7 +41,7 @@ from textutil import (
     scan_search_terms,
     should_exclude,
 )
-from years import parse_years
+from years import parse_years, years_qualify
 
 
 def _tag_indeed_pay() -> bool:
@@ -286,11 +286,10 @@ def passes_post_filters(rec: dict[str, Any], filters: SearchFilters) -> bool:
 
     if filters.my_years is not None:
         description = rec.get("description")
-        if isinstance(description, str) and description:
-            blob = f"{rec.get('title') or ''}\n{clean_description(description)}"
-            need = parse_years(blob).years_min
-            if need is not None and need > filters.my_years:
-                return False
+        blob = f"{rec.get('title') or ''}\n{clean_description(description) if isinstance(description, str) else ''}"
+        parsed = parse_years(blob)
+        if not years_qualify(filters.my_years, parsed.years_min, parsed.years_max):
+            return False
 
     if filters.posted_within_days:
         cutoff = datetime.now(timezone.utc).date() - timedelta(days=filters.posted_within_days)

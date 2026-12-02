@@ -41,7 +41,7 @@ from textutil import (
     score_tooltip,
     should_exclude,
 )
-from years import parse_years, years_chips
+from years import parse_years, years_chips, years_qualify
 
 DB_PATH = Path(__file__).resolve().parent / "jobscraper.db"
 
@@ -269,7 +269,7 @@ _INSIGHTS_CACHE: dict[str, dict[str, Any]] = {}
 _RESUME_PROFILE_CACHE: dict[str, ResumeProfile] = {}
 REPAIR_VERSION = 2
 # Bump when the years parser or text enrichment changes; init_db re-runs it once.
-ENRICH_VERSION = 7
+ENRICH_VERSION = 9
 # Bump when default locations migrate from cities to states organized by region.
 LOCATIONS_STATE_VERSION = 6
 
@@ -2575,11 +2575,20 @@ def _job_filters_sql(user_id: int, filters: dict[str, Any]) -> tuple[str, list[A
     if filters.get("hide_nopay"):
         clauses.append("j.salary_annual_min IS NOT NULL")
 
-    # "I have N years": drop jobs whose required minimum is above it.
+    # "I have N years": a floor is inclusive (2 years meets 0, 1, and 2).
+    # A preferred number is not a floor. A range uses its low end only.
+    # "Up to N" has no floor, so it drops people above that ceiling.
+    # Same rule as years.years_qualify.
     my_years = filters.get("my_years")
     if my_years not in (None, ""):
-        clauses.append("(j.years_min IS NULL OR j.years_min <= ?)")
-        args.append(float(my_years))
+        have = float(my_years)
+        clauses.append(
+            """(
+                (j.years_min IS NULL OR j.years_min <= ?)
+                AND (j.years_min IS NOT NULL OR j.years_max IS NULL OR j.years_max >= ?)
+            )"""
+        )
+        args.extend([have, have])
 
     company = (filters.get("company") or "").strip()
     if company:
@@ -3436,7 +3445,7 @@ def get_insights(
                     break
 
         if profile:
-            years_fit = my_years is None or need is None or need <= my_years
+            years_fit = years_qualify(my_years, need, row["years_max"])
             clear_fit = CLEARANCE_RANK.get(level, 0) <= my_clearance
             pay_fit = True
             if my_pay and pay_ok:
