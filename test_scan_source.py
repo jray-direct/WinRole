@@ -347,5 +347,25 @@ class MultiTargetScanTests(unittest.TestCase):
         self.assertEqual(combined["inserted"], 3)
 
 
+class StateCityCoverage(unittest.TestCase):
+    def test_every_state_is_searched_through_its_cities(self):
+        from db import REGION_STATES
+        from us_cities import STATE_CITIES, search_places
+
+        states = [name for group in REGION_STATES.values() for name, _abbr in group]
+        self.assertEqual(sorted(states), sorted(STATE_CITIES))
+        california = search_places("California")
+        wheres = [where for where, _radius, label in california]
+        self.assertEqual(wheres[0], "California")
+        self.assertIn("Irvine, CA", wheres)
+        self.assertIn("San Jose, CA", wheres)
+        self.assertTrue(all(label == "California" for _where, _radius, label in california))
+        self.assertEqual(search_places("Remote"), [("Remote", 3000, "Remote")])
+        nationwide = [where for where, _radius, _label in search_places("United States")]
+        self.assertEqual(nationwide[0], "United States")
+        self.assertIn("Texas", nationwide)
+        self.assertIn("Houston, TX", nationwide)
+
+
 if __name__ == "__main__":
     unittest.main()

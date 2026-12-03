@@ -536,6 +536,7 @@
 
 <script>
   (function () {
+    const pageGen = window.__navGen;
     const list = document.querySelector(".jobs-list");
     const pane = document.getElementById("job-pane");
     if (list && pane) {
@@ -1029,6 +1030,7 @@
       });
     }
     document.addEventListener("keydown", function (event) {
+      if (pageGen !== window.__navGen) return;
       if (event.key === "Escape") {
         if (deleteConfirm && !deleteConfirm.hidden && deleteBackdrop && deleteBackdrop.classList.contains("open")) {
           hideDeleteConfirm();
@@ -1055,42 +1057,57 @@
     });
   })();
   {% if state.running %}
-  async function poll() {
-    try {
-      const res = await fetch("{{ url_for('scrape_status') }}");
-      if (!res.ok) {
-        if (res.status === 401) { location.reload(); return; }
-        throw new Error("HTTP " + res.status);
+  (function () {
+    var gen = window.__navGen;
+    async function poll() {
+      if (gen !== window.__navGen) return;
+      try {
+        const res = await fetch("{{ url_for('scrape_status') }}");
+        if (gen !== window.__navGen) return;
+        if (!res.ok) {
+          if (res.status === 401) { location.reload(); return; }
+          throw new Error("HTTP " + res.status);
+        }
+        const data = await res.json();
+        const log = document.getElementById("log");
+        if (log) log.textContent = (data.log || []).join("\n");
+        if (data.running) setTimeout(poll, 2000);
+        else location.reload();
+      } catch (err) {
+        if (gen !== window.__navGen) return;
+        setTimeout(poll, 3000);
       }
-      const data = await res.json();
-      const log = document.getElementById("log");
-      if (log) log.textContent = (data.log || []).join("\n");
-      if (data.running) setTimeout(poll, 2000);
-      else location.reload();
-    } catch (err) {
-      setTimeout(poll, 3000);
     }
-  }
-  setTimeout(poll, 2000);
+    setTimeout(poll, 2000);
+  })();
   {% endif %}
   {% if scores_pending %}
-  (function pollScores() {
-    fetch("{{ url_for('jobs_heat_status') }}", {headers: {Accept: "application/json"}})
-      .then(function (res) { return res.json(); })
-      .then(function (data) {
-        if (data.pending) {
-          setTimeout(pollScores, 3000);
-          return;
-        }
-        var el = document.activeElement;
-        var typing = el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT");
-        if (typing) {
-          setTimeout(pollScores, 3000);
-          return;
-        }
-        location.reload();
-      })
-      .catch(function () { setTimeout(pollScores, 5000); });
+  (function () {
+    var gen = window.__navGen;
+    function pollScores() {
+      if (gen !== window.__navGen) return;
+      fetch("{{ url_for('jobs_heat_status') }}", {headers: {Accept: "application/json"}})
+        .then(function (res) { return res.json(); })
+        .then(function (data) {
+          if (gen !== window.__navGen) return;
+          if (data.pending) {
+            setTimeout(pollScores, 3000);
+            return;
+          }
+          var el = document.activeElement;
+          var typing = el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT");
+          if (typing) {
+            setTimeout(pollScores, 3000);
+            return;
+          }
+          location.reload();
+        })
+        .catch(function () {
+          if (gen !== window.__navGen) return;
+          setTimeout(pollScores, 5000);
+        });
+    }
+    setTimeout(pollScores, 3000);
   })();
   {% endif %}
 </script>

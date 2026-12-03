@@ -254,7 +254,7 @@ table th { font-size: 0.78rem; color: var(--pico-muted-color); font-weight: 650;
   box-shadow: inset 2px 0 0 var(--app-ink);
   pointer-events: none;
   opacity: 0;
-  transition: transform .46s cubic-bezier(.22, 1, .28, 1), width .46s cubic-bezier(.22, 1, .28, 1), height .46s cubic-bezier(.22, 1, .28, 1);
+  transition: transform .5s cubic-bezier(.4, 0, .2, 1), width .5s cubic-bezier(.4, 0, .2, 1), height .5s cubic-bezier(.4, 0, .2, 1);
 }
 .side-nav nav.is-ready .nav-indicator { opacity: 1; }
 .side-nav nav a,
@@ -282,8 +282,7 @@ table th { font-size: 0.78rem; color: var(--pico-muted-color); font-weight: 650;
   background: var(--app-bg);
   box-shadow: inset 2px 0 0 var(--app-ink);
 }
-.side-nav nav.is-ready a[aria-current="page"],
-html[data-nav-enter] .side-nav nav:not(.is-ready) a[aria-current="page"] {
+.side-nav nav.is-ready a[aria-current="page"] {
   background: transparent;
   box-shadow: none;
 }
@@ -1707,37 +1706,37 @@ a.job-row.on {
 }
 
 main { animation: app-in .28s ease; }
-html[data-nav-enter] body,
-html[data-nav-leave] body { overflow: hidden; }
-html[data-nav-leave="down"] main {
-  animation: nav-out-up .2s cubic-bezier(.4, 0, .7, 1) forwards;
+main.nav-settled { animation: none !important; }
+html[data-nav-swap],
+html[data-nav-swap] body { overflow: hidden; }
+.nav-stage {
+  position: relative;
+  flex: 1 1 auto;
+  align-self: flex-start;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--app-bg);
 }
-html[data-nav-leave="up"] main {
-  animation: nav-out-down .2s cubic-bezier(.4, 0, .7, 1) forwards;
+.nav-stage > main {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 100%;
+  margin: 0;
+  overflow: auto;
+  animation: none !important;
+  transition: transform .5s cubic-bezier(.4, 0, .2, 1);
+  will-change: transform;
 }
-html[data-nav-enter="down"] main {
-  animation: nav-in-down .46s cubic-bezier(.22, 1, .28, 1);
-}
-html[data-nav-enter="up"] main {
-  animation: nav-in-up .46s cubic-bezier(.22, 1, .28, 1);
+.nav-stage > main.wide {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 @keyframes app-in {
   from { opacity: 0; }
   to { opacity: 1; }
-}
-@keyframes nav-out-up {
-  to { transform: translateY(-8vh); }
-}
-@keyframes nav-out-down {
-  to { transform: translateY(8vh); }
-}
-@keyframes nav-in-down {
-  from { transform: translateY(8vh); }
-  to { transform: none; }
-}
-@keyframes nav-in-up {
-  from { transform: translateY(-8vh); }
-  to { transform: none; }
 }
 @keyframes pane-in {
   from { opacity: 0; transform: translateY(6px); }

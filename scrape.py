@@ -42,6 +42,7 @@ from textutil import (
     scan_search_terms,
     should_exclude,
 )
+from us_cities import search_places
 from years import parse_years, years_qualify
 
 
@@ -993,54 +994,79 @@ def scrape_all_for_keyword(
             f"title_exclude={filters.title_exclude or []})"
         )
 
+    seen_places: set[str] = set()
     for loc_i, location in enumerate(locations, start=1):
-        radius = 3000 if location.lower() in {"united states", "remote"} else 100
+        places = [
+            (where, radius, label)
+            for where, radius, label in search_places(location)
+            if where.strip().lower() not in seen_places
+        ]
+        for where, _radius, _label in places:
+            seen_places.add(where.strip().lower())
+        extra = sum(1 for where, _radius, _label in places if where != location)
+        if not places:
+            log(f"[{loc_i}/{len(locations)}] {location} — already covered")
+            continue
+        if location.strip().lower() == "united states" and extra:
+            log(
+                f"[{loc_i}/{len(locations)}] United States — nationwide, then each state and its cities "
+                f"kept={len(collected)}"
+            )
+        elif extra:
+            log(
+                f"[{loc_i}/{len(locations)}] {location} — the state search plus {extra} cities "
+                f"kept={len(collected)}"
+            )
         for term in terms:
-            shown = f"{term!r} @ {location!r}" if len(terms) > 1 else f"{location!r}"
-            log(f"[{loc_i}/{len(locations)}] {shown}  kept={len(collected)}")
-            try:
-                df, fetch_errors = fetch_indeed_jobs(
-                    term, location, radius, filters, progress=log
-                )
-            except Exception as exc:  # noqa: BLE001
-                msg = f"scrape error at {location!r} for {term!r}: {exc}"
-                errors.append(msg)
-                log(f"  ! {msg}")
-                continue
-
-            for msg in fetch_errors:
-                if msg not in errors:
+            for where, radius, label in places:
+                shown = f"{term!r} @ {where!r}" if len(terms) > 1 or where != location else f"{where!r}"
+                if where == location and not extra:
+                    log(f"[{loc_i}/{len(locations)}] {shown}  kept={len(collected)}")
+                elif where != location:
+                    log(f"  {where}  kept={len(collected)}")
+                try:
+                    df, fetch_errors = fetch_indeed_jobs(
+                        term, where, radius, filters, progress=log
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    msg = f"scrape error at {where!r} for {term!r}: {exc}"
                     errors.append(msg)
-                    if not msg.startswith("Indeed still returned"):
-                        log(f"  board errors: {msg}")
+                    log(f"  ! {msg}")
+                    continue
 
-            if df is None or df.empty:
-                log("  (no more results)")
+                for msg in fetch_errors:
+                    if msg not in errors:
+                        errors.append(msg)
+                        if not msg.startswith("Indeed still returned"):
+                            log(f"  board errors: {msg}")
+
+                if df is None or df.empty:
+                    log("  (no more results)")
+                    time.sleep(REQUEST_DELAY)
+                    continue
+
+                raw_fetched += len(df)
+                before = len(collected)
+                for _, row in df.iterrows():
+                    rec = row.to_dict()
+                    if not looks_us(rec.get("location")):
+                        continue
+                    if not text_matches(haystack(rec), pattern):
+                        continue
+                    key = job_key(rec)
+                    if key not in seen_keyword:
+                        seen_keyword.add(key)
+                        keyword_hits += 1
+                    if not passes_post_filters(rec, filters):
+                        continue
+                    if key not in collected:
+                        rec["_filter_keyword"] = keyword
+                        rec["_search_location"] = label
+                        rec["_dedupe_key"] = key
+                        collected[key] = rec
+
+                log(f"  raw={len(df)}  +kept={len(collected) - before}")
                 time.sleep(REQUEST_DELAY)
-                continue
-
-            raw_fetched += len(df)
-            before = len(collected)
-            for _, row in df.iterrows():
-                rec = row.to_dict()
-                if not looks_us(rec.get("location")):
-                    continue
-                if not text_matches(haystack(rec), pattern):
-                    continue
-                key = job_key(rec)
-                if key not in seen_keyword:
-                    seen_keyword.add(key)
-                    keyword_hits += 1
-                if not passes_post_filters(rec, filters):
-                    continue
-                if key not in collected:
-                    rec["_filter_keyword"] = keyword
-                    rec["_search_location"] = location
-                    rec["_dedupe_key"] = key
-                    collected[key] = rec
-
-            log(f"  raw={len(df)}  +kept={len(collected) - before}")
-            time.sleep(REQUEST_DELAY)
 
     stats = {
         "raw_fetched": raw_fetched,
