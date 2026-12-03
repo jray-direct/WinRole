@@ -1,5 +1,4 @@
 {% extends "base.html" %}
-{% from "_macros.html" import templated_field %}
 {% block title %}Jobs · Win Role{% endblock %}
 {% block body_class %}split-jobs{% endblock %}
 {% block main_class %}wide{% endblock %}
@@ -342,6 +341,7 @@
   {% if filters[key] %}<input type="hidden" name="{{ key }}" value="{{ filters[key] }}">{% endif %}
   {% endfor %}
   {% if filters.title_include %}<input type="hidden" data-filter-mirror name="title_include" value="{{ filters.title_include }}">{% endif %}
+  {% if filters.title_exclude %}<input type="hidden" data-filter-mirror name="title_exclude" value="{{ filters.title_exclude }}">{% endif %}
   {% if filters.exclude_keywords %}<input type="hidden" data-filter-mirror name="exclude" value="{{ filters.exclude_keywords }}">{% endif %}
   {% if filters.job_type %}<input type="hidden" data-filter-mirror name="job_type" value="{{ filters.job_type }}">{% endif %}
   {% if filters.status %}<input type="hidden" data-filter-mirror name="status" value="{{ filters.status }}">{% endif %}
@@ -362,7 +362,6 @@
       {% endfor %}
     </select>
     <input type="search" name="q" value="{{ filters.q }}" placeholder="Search title, company, location, description" aria-label="Search" class="form-control">
-    {{ templated_field("title_exclude", "title_exclude", filters.title_exclude, templates.title_exclude, "Title excludes", "Exclude from title", "filter", false, true) }}
     <select name="order" aria-label="Sort" class="form-select">
       {% for value, label in sort_options %}
       <option value="{{ value }}" {% if filters.order == value %}selected{% endif %}>Sort: {{ label }}</option>
@@ -374,72 +373,92 @@
     <button type="submit" class="btn btn-primary" title="Refresh the list with these filters">Apply filters</button>
   </div>
   <div class="filter-more is-closed" id="filter-more" inert>
-    <div class="filter-more-grid">
-      {{ templated_field("title_include", "title_include", filters.title_include, templates.title_include, "Title includes", "analyst, engineer", "filter", false, true) }}
-      {{ templated_field("exclude", "exclude", filters.exclude_keywords, templates.exclude, "Exclude in posting", "secret clearance", "filter", false, true) }}
-      <label class="filter-inline">
-        Type
-        <select name="job_type" class="form-select" aria-label="Job type">
-          <option value="">Any</option>
-          {% for t in job_types %}
-          <option value="{{ t }}" {% if filters.job_type == t %}selected{% endif %}>{{ t | job_type_label }}</option>
-          {% endfor %}
-        </select>
-      </label>
-      <label class="filter-inline">
-        Status
-        <select name="status" class="form-select" aria-label="Status">
-          <option value="">Any</option>
-          {% for s in statuses %}
-          <option value="{{ s }}" {% if filters.status == s %}selected{% endif %}>{{ s | status_label }}</option>
-          {% endfor %}
-        </select>
-      </label>
-      <label class="filter-inline">
-        Clearance
-        <select name="clearance" class="form-select" aria-label="Clearance">
-          <option value="">Any</option>
-          {% for key in clearance_options %}
-          <option value="{{ key }}" {% if filters.clearance == key %}selected{% endif %}>{{ key | clearance_label }}</option>
-          {% endfor %}
-        </select>
-      </label>
-      <label class="filter-inline" title="How this scan keyword appears in the posting. Only applies when a scan is selected.">
-        Keyword in posting
-        <select name="stance" class="form-select" aria-label="Keyword in posting" {% if not filters.keyword %}disabled{% endif %}>
-          <option value="">Any mention</option>
-          <option value="preferred" {% if filters.stance == 'preferred' %}selected{% endif %}>Required or preferred</option>
-          <option value="required" {% if filters.stance == 'required' %}selected{% endif %}>Required only</option>
-        </select>
-      </label>
-      <label class="filter-inline" title="Drops jobs below this. Jobs with no pay listed stay.">
-        Min salary
-        <input type="number" name="min_salary" value="{{ filters.min_salary }}" placeholder="60000" class="form-control" aria-label="Minimum salary">
-      </label>
-      <label class="filter-inline" title="Drops jobs that require more years than this. Jobs that don't state a number stay.">
-        Years I have
-        <input type="number" name="my_years" min="0" max="60" step="0.5" value="{{ filters.my_years }}" placeholder="3" class="form-control" aria-label="Years of experience I have">
-      </label>
-      <label class="filter-inline">
-        Posted within
-        <input type="number" name="days" value="{{ filters.posted_within_days }}" placeholder="14" min="1" class="form-control days-input" aria-label="Posted within days">
-        <span>days</span>
-      </label>
-    </div>
-    <div class="filter-toggles">
-      <input type="hidden" name="remote_set" value="1">
-      <label class="check">
-        <input type="checkbox" name="remote" value="1" {% if filters.remote_only %}checked{% endif %} class="form-check-input">
-        Remote only
-      </label>
-      <label class="check" title="Hide jobs that don't list a salary">
-        <input type="checkbox" name="hide_nopay" value="1" {% if filters.hide_nopay %}checked{% endif %} class="form-check-input">
-        Must list pay
-      </label>
-      <label class="check">
-        <input type="checkbox" name="closed" value="1" {% if filters.show_closed %}checked{% endif %} class="form-check-input">
-        Show ignored &amp; applied
-      </label>
+    <div class="filter-board">
+      <div class="filter-stack">
+        <label class="filter-inline" title="Comma-separated. The title must contain every word, in any order.">
+          <span>Title includes</span>
+          <input type="text" name="title_include" value="{{ filters.title_include }}" placeholder="analyst, engineer" class="form-control" aria-label="Title includes">
+        </label>
+        <label class="filter-inline">
+          <span>Title excludes</span>
+          <input type="text" name="title_exclude" value="{{ filters.title_exclude }}" placeholder="Exclude from title" class="form-control" aria-label="Title excludes">
+        </label>
+        <label class="filter-inline">
+          <span>Exclude in posting</span>
+          <input type="text" name="exclude" value="{{ filters.exclude_keywords }}" placeholder="secret clearance" class="form-control" aria-label="Exclude in posting">
+        </label>
+      </div>
+      <div class="filter-stack">
+        <label class="filter-inline">
+          <span>Type</span>
+          <select name="job_type" class="form-select" aria-label="Job type">
+            <option value="">Any</option>
+            {% for t in job_types %}
+            <option value="{{ t }}" {% if filters.job_type == t %}selected{% endif %}>{{ t | job_type_label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="filter-inline">
+          <span>Status</span>
+          <select name="status" class="form-select" aria-label="Status">
+            <option value="">Any</option>
+            {% for s in statuses %}
+            <option value="{{ s }}" {% if filters.status == s %}selected{% endif %}>{{ s | status_label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="filter-inline">
+          <span>Clearance</span>
+          <select name="clearance" class="form-select" aria-label="Clearance">
+            <option value="">Any</option>
+            {% for key in clearance_options %}
+            <option value="{{ key }}" {% if filters.clearance == key %}selected{% endif %}>{{ key | clearance_label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+      </div>
+      <div class="filter-stack filter-rest">
+        <label class="filter-inline" title="How this scan keyword appears in the posting. Only applies when a scan is selected.">
+          <span>Keyword in posting</span>
+          <select name="stance" class="form-select" aria-label="Keyword in posting" {% if not filters.keyword %}disabled{% endif %}>
+            <option value="">Any mention</option>
+            <option value="preferred" {% if filters.stance == 'preferred' %}selected{% endif %}>Required or preferred</option>
+            <option value="required" {% if filters.stance == 'required' %}selected{% endif %}>Required only</option>
+          </select>
+        </label>
+        <div class="filter-metrics">
+          <label class="filter-inline" title="Drops jobs below this. Jobs with no pay listed stay.">
+            <span>Min salary</span>
+            <input type="number" name="min_salary" value="{{ filters.min_salary }}" placeholder="60000" class="form-control" aria-label="Minimum salary">
+          </label>
+          <label class="filter-inline" title="Drops jobs that require more years than this. Jobs that don't state a number stay.">
+            <span>Years I have</span>
+            <input type="number" name="my_years" min="0" max="60" step="0.5" value="{{ filters.my_years }}" placeholder="3" class="form-control" aria-label="Years of experience I have">
+          </label>
+          <label class="filter-inline">
+            <span>Posted within</span>
+            <span class="filter-with-suffix">
+              <input type="number" name="days" value="{{ filters.posted_within_days }}" placeholder="14" min="1" class="form-control" aria-label="Posted within days">
+              <span>days</span>
+            </span>
+          </label>
+        </div>
+        <div class="filter-toggles">
+          <input type="hidden" name="remote_set" value="1">
+          <label class="check">
+            <input type="checkbox" name="remote" value="1" {% if filters.remote_only %}checked{% endif %} class="form-check-input">
+            Remote only
+          </label>
+          <label class="check" title="Hide jobs that don't list a salary">
+            <input type="checkbox" name="hide_nopay" value="1" {% if filters.hide_nopay %}checked{% endif %} class="form-check-input">
+            Must list pay
+          </label>
+          <label class="check">
+            <input type="checkbox" name="closed" value="1" {% if filters.show_closed %}checked{% endif %} class="form-check-input">
+            Show ignored &amp; applied
+          </label>
+        </div>
+      </div>
     </div>
   </div>
 </form>
@@ -589,77 +608,6 @@
         }
       });
     }
-
-    function boxOf(el) { return el.closest(".templated"); }
-    function fieldInput(el) {
-      const box = boxOf(el);
-      return box ? box.querySelector("input[name]") : null;
-    }
-    function syncClear(el) {
-      const box = boxOf(el);
-      if (!box) return;
-      const input = fieldInput(el);
-      const x = box.querySelector(".clear-x");
-      if (input && x) x.classList.toggle("hide", !(input.value || "").trim());
-    }
-    document.querySelectorAll(".template-pick").forEach(function (sel) {
-      sel.addEventListener("change", function () {
-        const input = fieldInput(sel);
-        if (!input) return;
-        input.value = sel.value;
-        syncClear(sel);
-        if (sel.dataset.mode === "filter" && sel.value) {
-          const form = sel.closest("form");
-          if (form) form.submit();
-        }
-      });
-    });
-    document.querySelectorAll(".clear-x").forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        const input = fieldInput(btn);
-        if (input) input.value = "";
-        const box = boxOf(btn);
-        if (box) {
-          const pick = box.querySelector(".template-pick");
-          if (pick) pick.value = "";
-        }
-        syncClear(btn);
-        if (btn.dataset.mode === "filter") {
-          const url = new URL(window.location.href);
-          url.searchParams.delete(btn.dataset.clear);
-          url.searchParams.delete("page");
-          window.location.href = url.pathname + url.search;
-        }
-      });
-    });
-    document.querySelectorAll(".tpl-save").forEach(function (btn) {
-      btn.addEventListener("click", async function () {
-        const input = fieldInput(btn);
-        const nameBox = btn.parentElement.querySelector(".tpl-name");
-        const value = (input && input.value || "").trim();
-        const name = (nameBox && nameBox.value || "").trim();
-        if (!value) { alert("Nothing to save."); return; }
-        if (!name) { alert("Name this template."); return; }
-        const body = new FormData();
-        body.append("kind", btn.dataset.kind);
-        body.append("name", name);
-        body.append("value", value);
-        const res = await fetch("{{ url_for('save_template') }}", {
-          method: "POST",
-          body: body,
-          headers: { "X-Requested-With": "fetch" },
-        });
-        if (!res.ok) {
-          const data = await res.json().catch(function () { return {}; });
-          alert(data.error || "Could not save template.");
-          return;
-        }
-        window.location.reload();
-      });
-    });
-    document.querySelectorAll(".templated input[name]").forEach(function (input) {
-      input.addEventListener("input", function () { syncClear(input); });
-    });
 
     const backdrop = document.getElementById("scan-modal");
     const scanForm = backdrop ? backdrop.querySelector("form.scrape-form") : null;

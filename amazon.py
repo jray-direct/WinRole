@@ -49,7 +49,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
-from textutil import has_any_phrase, keyword_pattern
+from textutil import has_all_phrases, has_any_phrase, keyword_pattern
 
 SEARCH_URL = "https://www.amazon.jobs/en/search.json"
 CAREERS_URL = (
@@ -563,7 +563,7 @@ def fetch_openings(
         kept = 0
         for job in jobs:
             title = str(job.get("title") or "")
-            if title_include and not has_any_phrase(title, title_include):
+            if title_include and not has_all_phrases(title, title_include):
                 continue
             if title_exclude and has_any_phrase(title, title_exclude):
                 continue

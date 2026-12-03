@@ -32,6 +32,7 @@ from textutil import (
     classify_clearance,
     clean_description,
     has_affirmative_mention,
+    has_all_phrases,
     has_any_phrase,
     keyword_pattern,
     make_snippet,
@@ -2982,7 +2983,7 @@ def query_jobs(
             kept = []
             for row in rows:
                 title = row.get("title") or ""
-                if title_include and not has_any_phrase(title, title_include):
+                if title_include and not has_all_phrases(title, title_include):
                     continue
                 if title_exclude and has_any_phrase(title, title_exclude):
                     continue

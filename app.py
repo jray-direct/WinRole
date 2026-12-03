@@ -70,7 +70,6 @@ from db import (
     save_filter_template,
     set_location_enabled_by_id,
     set_region_locations_enabled,
-    templates_by_kind,
     tracker_summary,
     update_job_tracker,
 )
@@ -104,6 +103,7 @@ from textutil import (
 )
 
 app = Flask(__name__)
+app.config["TEMPLATES_AUTO_RELOAD"] = True
 app.secret_key = os.environ.get("JOBSCRAPER_SECRET", "jobscraper-local")
 app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024
 
@@ -731,6 +731,7 @@ def jobs():
             bool(value)
             for value in (
                 filters["title_include"],
+                filters["title_exclude"],
                 filters["exclude_keywords"],
                 filters["job_type"],
                 filters["status"],
@@ -749,6 +750,7 @@ def jobs():
             bool(value)
             for value in (
                 filters["title_include"],
+                filters["title_exclude"],
                 filters["exclude_keywords"],
                 filters["job_type"],
                 filters["status"],
@@ -810,7 +812,6 @@ def jobs():
         scores_pending=scores_pending,
         grouped=get_grouped_locations(_uid()),
         enabled_count=len(get_enabled_locations(_uid())),
-        templates=templates_by_kind(_uid()),
         spacex_filters=careers_filter_options(),
         amazon_filters=amazon_filter_options(),
         ibm_filters=ibm_filter_options(),

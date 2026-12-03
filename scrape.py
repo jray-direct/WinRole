@@ -35,6 +35,7 @@ from db import (
 from textutil import (
     STANCE_RANK,
     clean_description,
+    has_all_phrases,
     has_any_phrase,
     keyword_pattern,
     mention_stance,
@@ -272,7 +273,7 @@ def ask_filters() -> SearchFilters:
     exclude_keywords = parse_phrases(exclude_raw)
 
     title_include = parse_phrases(
-        input("Title must include (comma-separated, blank = any): ").strip()
+        input("Title must include (comma-separated, every word, any order; blank = any): ").strip()
     )
     title_exclude = parse_phrases(
         input("Title exclude (comma-separated, blank = none): ").strip()
@@ -350,7 +351,7 @@ def passes_post_filters(rec: dict[str, Any], filters: SearchFilters) -> bool:
         return False
 
     title = str(rec.get("title") or "")
-    if filters.title_include and not has_any_phrase(title, filters.title_include):
+    if filters.title_include and not has_all_phrases(title, filters.title_include):
         return False
     if filters.title_exclude and has_any_phrase(title, filters.title_exclude):
         return False

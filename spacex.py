@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
-from textutil import has_any_phrase, keyword_pattern
+from textutil import has_all_phrases, has_any_phrase, keyword_pattern
 
 POSTS_URL = "https://content.spacex.com/cms-assets/job_posts_new.json"
 META_URL = "https://content.spacex.com/cms-assets/job_metadata_new.json"
@@ -459,7 +459,7 @@ def fetch_openings(
         disciplines=chosen_disciplines,
     )
     if title_include:
-        narrowed = [post for post in narrowed if has_any_phrase(str(post.get("title") or ""), title_include)]
+        narrowed = [post for post in narrowed if has_all_phrases(str(post.get("title") or ""), title_include)]
     if title_exclude:
         narrowed = [
             post

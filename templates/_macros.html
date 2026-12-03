@@ -1,5 +1,5 @@
-{% macro templated_field(kind, name, value, templates, label, placeholder, mode="form", save=True, compact=False) %}
-<label class="templated{% if compact %} compact{% endif %}">
+{% macro templated_field(kind, name, value, templates, label, placeholder, mode="form", save=True, compact=False, tip="", field_class="") %}
+<label class="templated{% if compact %} compact{% endif %}{% if field_class %} {{ field_class }}{% endif %}">
   {% if not compact %}
   <span class="templated-head">
     <span>{{ label }}</span>
@@ -25,7 +25,7 @@
     {% endfor %}
   </select>
   {% endif %}
-  <input type="text" name="{{ name }}" value="{{ value }}" placeholder="{{ placeholder }}" class="form-control">
+  <input type="text" name="{{ name }}" value="{{ value }}" placeholder="{{ placeholder }}" class="form-control"{% if tip %} title="{{ tip }}"{% endif %}>
   {% if compact %}
   <button type="button"
           class="clear-x{% if not value %} hide{% endif %} btn btn-outline-secondary"
