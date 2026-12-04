@@ -1,12 +1,16 @@
 """Local web UI for Win Role. Run: python app.py
 
-Sign-in uses the Cognito user pool. Set COGNITO_CLIENT_SECRET to the
-Win Role app client secret before starting.
+Sign-in uses the Cognito user pool unless JOBSCRAPER_AUTH=local.
+Local mode keeps profiles on this computer and does not need the pool.
+Set COGNITO_CLIENT_SECRET to the Win Role app client secret for Cognito.
+An optional JOBSCRAPER_LOCAL_EMAIL is stored on the blank-name local profile.
 """
 
 from __future__ import annotations
 
+import hashlib
 import os
+import re
 import threading
 import uuid
 from collections import deque
@@ -40,6 +44,7 @@ from db import (
     save_scan_names,
     delete_material,
     delete_run,
+    LOCAL_EXTERNAL_ID,
     ensure_user,
     format_pay,
     get_enabled_locations,
@@ -269,6 +274,27 @@ def pay(job: Any) -> str:
     return "—"
 
 
+def local_mode() -> bool:
+    """True only when standup explicitly opts out of Cognito."""
+    return os.environ.get("JOBSCRAPER_AUTH", "").strip().lower() == "local"
+
+
+def local_identity(name: str) -> dict[str, str | None]:
+    """Map a local sign-in name to the session user.
+
+    A blank name is the local-owner account, which already holds data scraped
+    before Cognito. Any other name is its own profile, with no password.
+    """
+    cleaned = " ".join((name or "").split())[:80]
+    if not cleaned:
+        email = os.environ.get("JOBSCRAPER_LOCAL_EMAIL", "").strip() or None
+        return {"sub": LOCAL_EXTERNAL_ID, "email": email, "name": email or "Local"}
+    slug = re.sub(r"[^a-z0-9]+", "-", cleaned.casefold()).strip("-")[:40]
+    if not slug:
+        slug = hashlib.sha256(cleaned.casefold().encode("utf-8")).hexdigest()[:12]
+    return {"sub": f"local:{slug}", "email": None, "name": cleaned}
+
+
 def _cognito_host() -> str:
     region = COGNITO_POOL_ID.split("_", 1)[0]
     prefix = COGNITO_POOL_ID.replace("_", "").lower()
@@ -339,7 +365,7 @@ def _prepare_request() -> None:
         return redirect(url_for("login"))
     email = (user.get("email") or "").strip() or None
     g.user_id = ensure_user(sub, email)
-    g.user_email = email or ""
+    g.user_email = email or (user.get("name") or "").strip()
 
 
 def _uid() -> int:
@@ -348,13 +374,26 @@ def _uid() -> int:
 
 @app.context_processor
 def _nav() -> dict[str, Any]:
-    return {"endpoint": request.endpoint, "user_email": getattr(g, "user_email", "") or ""}
+    user = session.get("user") or {}
+    label = getattr(g, "user_email", "") or (user.get("name") or "")
+    return {
+        "endpoint": request.endpoint,
+        "user_email": label,
+        "signed_in": bool(user.get("sub")),
+    }
 
 
-@app.route("/login")
+@app.route("/login", methods=["GET", "POST"])
 def login():
     if session.get("user"):
         return redirect(url_for("insights"))
+    if local_mode():
+        if request.method == "POST":
+            identity = local_identity(request.form.get("name") or "")
+            session["user"] = identity
+            ensure_user(identity["sub"], identity.get("email"))
+            return redirect(url_for("insights"))
+        return render_template("login.html")
     if not _register_cognito():
         return _missing_secret()
     return oauth.oidc.authorize_redirect(COGNITO_REDIRECT_URI)
@@ -362,6 +401,8 @@ def login():
 
 @app.route("/auth/callback")
 def auth_callback():
+    if local_mode():
+        return redirect(url_for("login"))
     if not _register_cognito():
         return _missing_secret()
     try:
@@ -382,6 +423,8 @@ def auth_callback():
 @app.route("/logout")
 def logout():
     session.pop("user", None)
+    if local_mode():
+        return redirect(url_for("login"))
     query = urlencode({"client_id": COGNITO_CLIENT_ID, "logout_uri": COGNITO_LOGOUT_URI})
     return redirect(f"{_cognito_host()}/logout?{query}")
 
@@ -1808,6 +1851,10 @@ def main() -> None:
         print("WARNING: pymupdf is not installed, so PDF resumes will not parse.")
         print("         From this folder: venv\\Scripts\\python.exe -m pip install -r requirements.txt")
     print(status_line())
+    if local_mode():
+        print("Sign-in: local profiles on this computer (JOBSCRAPER_AUTH=local)")
+    else:
+        print("Sign-in: Cognito")
     print("Win Role  ->  http://127.0.0.1:5050")
     app.run(host="127.0.0.1", port=5050, debug=False, threaded=True)
 

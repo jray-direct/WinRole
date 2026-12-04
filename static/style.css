@@ -124,6 +124,30 @@ html[data-bs-theme="dark"] {
 
 html { scrollbar-gutter: stable; color-scheme: light; }
 
+body.gate-body {
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+}
+.gate {
+  width: min(100%, 28rem);
+}
+.gate h1 {
+  margin: 0 0 0.5rem;
+  font-size: 1.7rem;
+}
+.gate .muted { margin: 0 0 1.1rem; }
+.gate form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  padding: 1rem;
+  background: var(--app-surface);
+  border: 1px solid var(--app-line);
+  border-radius: var(--app-radius);
+}
+.gate .btn { align-self: flex-start; }
+
 body {
   display: flex;
   align-items: flex-start;

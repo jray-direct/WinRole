@@ -33,9 +33,11 @@
       <a href="{{ url_for('insights') }}" {% if endpoint == 'insights' %}aria-current="page"{% endif %}>Insights</a>
       <a href="{{ url_for('profile_page') }}" {% if endpoint == 'profile_page' %}aria-current="page"{% endif %}>Profile</a>
     </nav>
-    {% if user_email %}
+    {% if signed_in %}
     <div class="side-foot">
+      {% if user_email %}
       <span class="nav-user" title="{{ user_email }}">{{ user_email }}</span>
+      {% endif %}
       <a href="{{ url_for('logout') }}">Sign out</a>
     </div>
     {% endif %}

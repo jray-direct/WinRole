@@ -785,6 +785,7 @@ def ensure_user(external_id: str, email: str | None = None, db_path: Path | None
 
     The first real sign-in takes over the local placeholder account, so jobs already
     scraped in this database stay with that person. Later sign-ups get their own rows.
+    Names from local mode (local:...) are extra profiles and leave that account alone.
     """
     external_id = (external_id or "").strip()
     if not external_id:
@@ -806,7 +807,12 @@ def ensure_user(external_id: str, email: str | None = None, db_path: Path | None
         others = conn.execute(
             "SELECT COUNT(*) FROM users WHERE external_id <> ?", (LOCAL_EXTERNAL_ID,)
         ).fetchone()
-        if owner is not None and int(others[0]) == 0 and external_id != LOCAL_EXTERNAL_ID:
+        if (
+            owner is not None
+            and int(others[0]) == 0
+            and external_id != LOCAL_EXTERNAL_ID
+            and not external_id.startswith("local:")
+        ):
             conn.execute(
                 "UPDATE users SET external_id = ?, email = ? WHERE id = ?",
                 (external_id, _blank(email), owner[0]),

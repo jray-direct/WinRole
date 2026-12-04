@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en" data-bs-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <script>
+    (function () {
+      try {
+        if (localStorage.getItem("winrole-theme") === "dark") {
+          document.documentElement.setAttribute("data-bs-theme", "dark");
+          var meta = document.querySelector('meta[name="color-scheme"]');
+          if (meta) meta.setAttribute("content", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <title>Sign in · Win Role</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='bootstrap.min.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=49">
+</head>
+<body class="gate-body">
+  <main class="gate">
+    <p class="kicker">Win Role</p>
+    <h1>Sign in on this computer</h1>
+    <p class="muted">Profiles and saved jobs stay in the database on this machine. Leave the name blank to open the profile already here.</p>
+    <form method="post" action="{{ url_for('login') }}">
+      <label>Name
+        <input class="form-control" name="name" autocomplete="nickname" maxlength="80" placeholder="Leave blank for the profile already here" autofocus>
+        <span class="hint">A different name opens a separate profile. There is no password.</span>
+      </label>
+      <button class="btn btn-primary" type="submit">Continue</button>
+    </form>
+  </main>
+</body>
+</html>
